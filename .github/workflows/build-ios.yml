@@ -1,0 +1,72 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned arm64 iOS app
+        run: |
+          xcodebuild \
+            -project SelfAiChat.xcodeproj \
+            -scheme SelfAiChat \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/SelfAiChat.app"
+          test -d "$APP_PATH"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          cd build/ipa
+          VERSION="${GITHUB_REF_NAME:-v1.0.0}"
+          if [[ "$VERSION" != v* ]]; then VERSION="v1.0.0"; fi
+          zip -r -y "../SelfAiChat-iOS-${VERSION}.ipa" Payload
+          cd ..
+          ls -lh "SelfAiChat-iOS-${VERSION}.ipa"
+          echo "IPA_FILE=build/SelfAiChat-iOS-${VERSION}.ipa" >> "$GITHUB_ENV"
+          echo "IPA_NAME=SelfAiChat-iOS-${VERSION}.ipa" >> "$GITHUB_ENV"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SelfAiChat-iOS-IPA
+          path: ${{ env.IPA_FILE }}
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.IPA_FILE }}
+          generate_release_notes: true
